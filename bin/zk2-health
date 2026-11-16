@@ -107,13 +107,22 @@ done < <(jq -r '.[] | select(.expanded_config["boot.autostart"] == "false"
 # without ZFS.
 # --------------------------------------------------------------------------
 
+# A kernel counts as installed only when its /boot/vmlinuz exists: removing
+# the kernel package leaves /lib/modules/<version> behind with the modules.*
+# files depmod generated, and those would be reported as missing ZFS.
+kernels=$(for d in /lib/modules/*/; do
+    k=$(basename "$d")
+    if [ -f "/boot/vmlinuz-${k}" ]; then echo "$k"; fi
+done | sort -V)
+
 running=$(uname -r)
-next=$(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort -V | tail -1)
+next=$(tail -1 <<< "$kernels")
 
 [ -n "$next" ] && [ "$running" != "$next" ] \
     && add "kernel: running ${running}, newer ${next} installed - reboot pending"
 
 while IFS= read -r k; do
+    [ -n "$k" ] || continue
     if [ -f "/lib/modules/${k}/updates/dkms/zfs.ko" ] \
     || [ -f "/lib/modules/${k}/updates/dkms/zfs.ko.xz" ] \
     || modinfo -k "$k" zfs >/dev/null 2>&1; then
@@ -124,7 +133,7 @@ while IFS= read -r k; do
     else
         add "kernel ${k}: no ZFS module (older fallback kernel): apt-get install -y linux-headers-${k} && dkms autoinstall -k ${k}"
     fi
-done < <(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | sort -V)
+done <<< "$kernels"
 
 # The check above sees the failure once it happened; this one sees its cause
 # in advance. Without the headers metapackage apt upgrade brings a new kernel

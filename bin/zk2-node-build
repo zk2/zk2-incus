@@ -198,6 +198,17 @@ step_apt_contrib() {
     esac
 }
 
+# A kernel counts as installed only when its /boot/vmlinuz exists: removing
+# the kernel package leaves /lib/modules/<version> behind with the modules.*
+# files depmod generated.
+installed_kernels() {
+    local d k
+    for d in /lib/modules/*/; do
+        k=$(basename "$d")
+        if [ -f "/boot/vmlinuz-${k}" ]; then echo "$k"; fi
+    done | sort -V
+}
+
 has_zfs_module() {
     [ -f "/lib/modules/$1/updates/dkms/zfs.ko" ] || [ -f "/lib/modules/$1/updates/dkms/zfs.ko.xz" ] \
         || modinfo -k "$1" zfs >/dev/null 2>&1
@@ -230,7 +241,7 @@ step_zfs() {
         # with apt upgrade, and a module that failed to build must be known
         # BEFORE the reboot. Only the kernel that boots next is fatal.
         local k next
-        next=$(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V | tail -1)
+        next=$(installed_kernels | tail -1)
         while IFS= read -r k; do
             if has_zfs_module "$k"; then
                 printf '  %-32s module present%s\n' "$k" "$([ "$k" = "$next" ] && echo '  <- boots next')" >&2
@@ -239,7 +250,7 @@ step_zfs() {
             else
                 zk2_warn "  ${k}: no ZFS module (older fallback kernel): apt-get install -y linux-headers-${k} && dkms autoinstall -k ${k}"
             fi
-        done < <(find /lib/modules -mindepth 1 -maxdepth 1 -printf '%f\n' | sort -V)
+        done < <(installed_kernels)
         if ! modprobe zfs; then
             [ "$(secure_boot_state)" = off ] \
                 || zk2_err "Secure Boot is on - see above: enroll /var/lib/dkms/mok.pub or turn it off"

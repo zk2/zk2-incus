@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `zk2-health`, `zk2-node-build`: a kernel counts as installed only when its
+  `/boot/vmlinuz` exists. Removing an old kernel package leaves
+  `/lib/modules/<version>` behind with the `modules.*` files depmod
+  generated, and every such directory was reported as a kernel without the
+  ZFS module.
 - `zk2-health`: memory usage against the limit (`MEM_PCT`) no longer counts
   reclaimable page cache and slab (`file` minus `shmem`, plus
   `slab_reclaimable` from the container's `memory.stat`). A container running
