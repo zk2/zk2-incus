@@ -205,6 +205,19 @@ fi
 # service under mem_limit that may be a killed database. Where such kills are
 # routine, list the instance in NESTED_OOM_OK.
 #
+# WHOSE limit killed is told by "oom" in .local, not by where the victim
+# lived. The kernel records oom_kill in the VICTIM's cgroup (and up the
+# tree), and nearly every process of an instance sits in a nested cgroup
+# (system.slice/..., init.scope), so oom_kill in .local stays 0 even when the
+# instance's own limits.memory fired. "oom" grows only in the cgroup whose
+# limit ran out. Before this was told apart, dnf-makecache killed by a 1GiB
+# instance limit (oom_memcg=/lxc.payload.NAME, "oom 5" in .local) was
+# reported as "nested cgroup limits, not its own limit", and for an instance
+# in NESTED_OOM_OK it was not reported at all. Now: "oom" in .local grew -
+# one line about the own limit with all kills of the period, always; it did
+# not - as before. If the own and a nested limit both fired the same day,
+# all kills go to the own-limit line; journalctl tells which was which.
+#
 # The counters grow from the container start and never reset, so only the
 # GROWTH since the previous run is reported. The same line every night for
 # months teaches you to skip the whole mail.
@@ -233,15 +246,20 @@ while IFS=$'\t' read -r name lim; do
         oom=$(awk '$1 == "oom_kill" { print $2 }' "${cg}/memory.events.local")
         all_oom=$(awk '$1 == "oom_kill" { print $2 }' "${cg}/memory.events")
         nested=$(( ${all_oom:-0} - ${oom:-0} ))
+        # How often the instance's OWN limit ran out (see "WHOSE limit").
+        own=$(awk '$1 == "oom" { print $2 }' "${cg}/memory.events.local")
         # Microseconds; empty without PSI.
         stall=$(awk '$1 == "full" { for (i = 2; i <= NF; i++) if (sub(/^total=/, "", $i)) print $i }' \
             "${cg}/memory.pressure" 2>/dev/null || true)
-        new_state+="${name} ${hits:-0} ${oom:-0} ${nested} ${stall:--}"$'\n'
+        new_state+="${name} ${hits:-0} ${oom:-0} ${nested} ${stall:--} ${own:-0}"$'\n'
 
         # No line yet for a new instance: read fails, and under set -e that
         # would end the whole report.
-        was=""; was_oom=""; was_nested=""; was_stall=""
-        read -r was was_oom was_nested was_stall < <(awk -v n="$name" '$1 == n { print $2, $3, $4, $5 }' <<<"$prev_state") || true
+        # A state written before the sixth column existed compares "own"
+        # with zero: past own-limit OOMs are reported once - an extra line
+        # is better than one silently skipped.
+        was=""; was_oom=""; was_nested=""; was_stall=""; was_own=""
+        read -r was was_oom was_nested was_stall was_own < <(awk -v n="$name" '$1 == n { print $2, $3, $4, $5, $6 }' <<<"$prev_state") || true
         if [ "${hits:-0}" -gt "${was:-0}" ]; then
             msg="instance ${name}: hit its memory limit $(( hits - ${was:-0} )) more times (${hits} in total)"
             if [ -n "$stall" ] && [[ "${was_stall:-}" =~ ^[0-9]+$ ]]; then
@@ -254,13 +272,19 @@ while IFS=$'\t' read -r name lim; do
                 add "$msg"
             fi
         fi
-        [ "${oom:-0}" -gt "${was_oom:-0}" ] \
-            && add "INSTANCE ${name}: processes killed for lack of memory, $(( oom - ${was_oom:-0} )) more (${oom} in total)"
-        case " ${NESTED_OOM_OK:-} " in
-            *" ${name} "*) ;;
-            *) [ "$nested" -gt "${was_nested:-0}" ] \
-                   && add "instance ${name}: processes killed by nested cgroup limits (docker --memory, mem_limit), $(( nested - ${was_nested:-0} )) more (${nested} in total); not its own limit - journalctl -k | grep oom-kill shows which" ;;
-        esac
+        if [ "${own:-0}" -gt "${was_own:-0}" ]; then
+            k=$(( ${oom:-0} + nested - ${was_oom:-0} - ${was_nested:-0} ))
+            [ "$k" -ge 0 ] || k=$(( ${oom:-0} + nested ))
+            add "INSTANCE ${name}: ran out of its own memory limit (${lim}) $(( own - ${was_own:-0} )) more times (${own} in total), ${k} processes killed; which - journalctl -k | grep 'oom-kill:.*lxc.payload.${name}' (task=)"
+        else
+            [ "${oom:-0}" -gt "${was_oom:-0}" ] \
+                && add "INSTANCE ${name}: processes killed for lack of memory, $(( oom - ${was_oom:-0} )) more (${oom} in total)"
+            case " ${NESTED_OOM_OK:-} " in
+                *" ${name} "*) ;;
+                *) [ "$nested" -gt "${was_nested:-0}" ] \
+                       && add "instance ${name}: processes killed by nested cgroup limits (docker --memory, mem_limit), $(( nested - ${was_nested:-0} )) more (${nested} in total); not its own limit - journalctl -k | grep oom-kill shows which" ;;
+            esac
+        fi
     fi
 
     # Usage right now against the limit. Incus writes limits as "16GiB";

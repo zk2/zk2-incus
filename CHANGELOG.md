@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `zk2-health`: an OOM kill by the instance's own `limits.memory` is told
+  apart from one by a nested cgroup limit by the `oom` counter in
+  `memory.events.local`, not by where the victim lived. The kernel records
+  `oom_kill` in the victim's cgroup, and processes of an instance live in
+  nested cgroups, so a `dnf-makecache` killed by a 1GiB instance limit was
+  reported as "nested cgroup limits, not its own limit" - and not at all for
+  an instance in `NESTED_OOM_OK`. The state file gains a sixth column; with
+  an older state, past own-limit OOMs are reported once.
 - `zk2-health`, `zk2-node-build`: a kernel counts as installed only when its
   `/boot/vmlinuz` exists. Removing an old kernel package leaves
   `/lib/modules/<version>` behind with the `modules.*` files depmod
