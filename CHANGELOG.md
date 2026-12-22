@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `zk2-backup`: an optional fourth field `daily=N` in `inventory.conf` keeps
+  N daily archives of that instance instead of `KEEP_DAILY`, with weekly and
+  monthly as for everyone else. With 7/4/6 any day of the last week can be
+  restored, after that only the last archive of each week; `daily=14` makes
+  it two weeks for the one instance that needs it, without growing the
+  repository for all. A malformed value skips pruning of that instance and
+  says so in the report.
 - `zk2-health`: an OOM kill by the instance's own `limits.memory` is told
   apart from one by a nested cgroup limit by the `oom` counter in
   `memory.events.local`, not by where the victim lived. The kernel records

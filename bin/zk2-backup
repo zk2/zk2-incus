@@ -28,7 +28,9 @@
 #
 # Settings in node.conf (defaults in brackets): KEEP_DAILY [7], KEEP_WEEKLY [4],
 # KEEP_MONTHLY [6], WEEKLY_DAY [7], MONTHLY_DAYS [30], MONTHLY_KEEP [2],
-# EXPORT_TMP [/var/tmp], BORG_COMPACT [yes]. Secrets in zk2-env: BORG_REPO, BORG_PASSPHRASE,
+# EXPORT_TMP [/var/tmp], BORG_COMPACT [yes]. KEEP_DAILY per instance: daily=N
+# in inventory.conf.
+# Secrets in zk2-env: BORG_REPO, BORG_PASSPHRASE,
 # BORG_RSH (optional).
 #
 # Only instances of the default Incus project on ZFS storage pools.
@@ -365,9 +367,22 @@ done
 
 if [ "$DRY_RUN" = 0 ] && [ -z "$ONLY" ]; then
     for line in "${INV[@]}"; do
-        read -r ct policy _ <<<"$line"
+        read -r ct policy _ opt _ <<<"$line"
         case "$policy" in daily|weekly) ;; *) continue ;; esac
-        borg prune --glob-archives "${ct}@*" --keep-daily="$KEEP_DAILY" \
+        # Optional fourth field daily=N: N daily archives for this instance
+        # instead of KEEP_DAILY, weekly and monthly as for everyone. A bad
+        # value skips pruning of that instance with a report line: falling
+        # back to KEEP_DAILY would silently keep less than decided.
+        keep_daily=$KEEP_DAILY
+        case "${opt:-}" in
+            daily=*)
+                if [ "$policy" != daily ] || ! [[ "$opt" =~ ^daily=[1-9][0-9]*$ ]]; then
+                    report "  prune ${ct}: '${opt}' not understood (daily=N, daily policy only), not pruned"
+                    continue
+                fi
+                keep_daily=${opt#daily=} ;;
+        esac
+        borg prune --glob-archives "${ct}@*" --keep-daily="$keep_daily" \
             --keep-weekly="$KEEP_WEEKLY" --keep-monthly="$KEEP_MONTHLY" >/dev/null 2>&1 \
             || report "  prune ${ct}: FAILED"
     done
